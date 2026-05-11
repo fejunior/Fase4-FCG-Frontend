@@ -80,7 +80,7 @@ jobs:
 
       - name: Scan image with Trivy
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
-        uses: aquasecurity/trivy-action@0.32.0
+        uses: aquasecurity/trivy-action@v0.32.0
         with:
           image-ref: ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
           format: table
@@ -119,6 +119,7 @@ jobs:
           ref: master
           path: gitops
           token: ${{ steps.app-token.outputs.token }}
+          fetch-depth: 0
 
       - name: Update Frontend image tag
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
@@ -156,4 +157,11 @@ jobs:
           git add "${VALUES_REL_PATH}"
           git diff --cached --quiet && exit 0
           git commit -m "ci: deploy frontend-web ${IMAGE_TAG}"
-          git push
+          for attempt in 1 2 3 4 5; do
+            git pull --rebase origin master
+            if git push origin HEAD:master; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          exit 1
