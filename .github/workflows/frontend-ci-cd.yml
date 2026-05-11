@@ -1,0 +1,159 @@
+name: frontend-ci-cd
+
+on:
+  pull_request:
+    paths:
+      - "app/**"
+      - "assets/**"
+      - "public/**"
+      - "nuxt.config.ts"
+      - "package.json"
+      - "yarn.lock"
+      - "Dockerfile"
+      - "nginx.conf"
+      - ".github/workflows/frontend-ci-cd.yml"
+  push:
+    branches: [master]
+    paths:
+      - "app/**"
+      - "assets/**"
+      - "public/**"
+      - "nuxt.config.ts"
+      - "package.json"
+      - "yarn.lock"
+      - "Dockerfile"
+      - "nginx.conf"
+      - ".github/workflows/frontend-ci-cd.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  security-events: write
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: frontend-web
+  VALUES_REL_PATH: deploy/helm/fcg-platform/values-prod.yaml
+
+jobs:
+  build-scan-push-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Build Nuxt app
+        run: yarn build
+
+      - name: Configure AWS credentials
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ secrets.AWS_GITHUB_ROLE_ARN }}
+
+      - name: Login to Amazon ECR
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build Docker image
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          IMAGE_TAG="${GITHUB_SHA::12}"
+          docker build -t "${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}" .
+          echo "IMAGE_TAG=${IMAGE_TAG}" >> "$GITHUB_ENV"
+          echo "ECR_REGISTRY=${ECR_REGISTRY}" >> "$GITHUB_ENV"
+
+      - name: Scan image with Trivy
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        uses: aquasecurity/trivy-action@0.32.0
+        with:
+          image-ref: ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      - name: Push Docker image to ECR
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        run: docker push "${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+
+      - name: Resolve GitOps repository
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        id: gitops
+        env:
+          GITOPS_REPOSITORY: ${{ vars.GITOPS_REPOSITORY }}
+        run: |
+          echo "owner=${GITOPS_REPOSITORY%%/*}" >> "$GITHUB_OUTPUT"
+          echo "repo=${GITOPS_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitOps app token
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.GITOPS_APP_ID }}
+          private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+          owner: ${{ steps.gitops.outputs.owner }}
+          repositories: ${{ steps.gitops.outputs.repo }}
+
+      - name: Checkout GitOps repository
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.GITOPS_REPOSITORY }}
+          ref: master
+          path: gitops
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Update Frontend image tag
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        working-directory: gitops
+        run: |
+          python - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          path = pathlib.Path(os.environ["VALUES_REL_PATH"])
+          text = path.read_text()
+          pattern = re.compile(
+              r"(frontend-web:\s*\n(?:[^\n]*\n)*?\s*repository:\s*)([^\n]+)(\n\s*tag:\s*)([^\n]+)",
+              re.MULTILINE,
+          )
+          replacement = (
+              "\\g<1>"
+              + f"{os.environ['ECR_REGISTRY']}/{os.environ['ECR_REPOSITORY']}"
+              + "\\g<3>"
+              + f"\"{os.environ['IMAGE_TAG']}\""
+          )
+          new_text, count = pattern.subn(replacement, text, count=1)
+          if count != 1:
+              raise SystemExit("frontend-web image.repository/tag block not found in values-prod.yaml")
+          path.write_text(new_text)
+          PY
+
+      - name: Commit GitOps change
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        working-directory: gitops
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${VALUES_REL_PATH}"
+          git diff --cached --quiet && exit 0
+          git commit -m "ci: deploy frontend-web ${IMAGE_TAG}"
+          git push

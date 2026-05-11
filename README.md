@@ -1,6 +1,6 @@
-# Nuxt Minimal Starter
+# Fase4-FCG-Frontend
 
-Look at the [Nuxt documentation](https://nuxt.com/docs/getting-started/introduction) to learn more.
+Frontend Nuxt da FIAP Cloud Games. Em produção ele é publicado como SPA estática no Kubernetes e consome o Gateway pelo mesmo domínio usando rotas relativas (`/api/...`).
 
 ## Setup
 
@@ -54,6 +54,18 @@ yarn build
 
 # bun
 bun run build
+```
+
+Generate the static SPA used by the Docker image:
+
+```bash
+yarn generate
+```
+
+Build the production container:
+
+```bash
+docker build -t frontend-web:latest .
 ```
 
 Locally preview production build:

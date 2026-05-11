@@ -56,6 +56,12 @@ export interface CreateUserRequest {
 export function useApi() {
   const config = useRuntimeConfig()
   const auth = useAuthStore()
+  const usersApiBase = config.public.usersApiUrl || ''
+  const catalogApiBase = config.public.catalogApiUrl || ''
+
+  function apiUrl(base: string, path: string) {
+    return `${base.replace(/\/$/, '')}${path}`
+  }
 
   function authHeaders(): Record<string, string> {
     if (!auth.token) return {}
@@ -64,14 +70,14 @@ export function useApi() {
 
   // ── Users API ──────────────────────────────────────────
   async function login(body: LoginRequest) {
-    return $fetch<{ accessToken: string }>(`${config.public.usersApiUrl}/api/auth/login`, {
+    return $fetch<{ accessToken: string }>(apiUrl(usersApiBase, '/api/auth/login'), {
       method: 'POST',
       body
     })
   }
 
   async function register(body: CreateUserRequest) {
-    return $fetch(`${config.public.usersApiUrl}/api/users/create`, {
+    return $fetch(apiUrl(usersApiBase, '/api/users/create'), {
       method: 'POST',
       body
     })
@@ -82,7 +88,7 @@ export function useApi() {
       ? { Authorization: `Bearer ${overrideToken}` }
       : authHeaders()
     return $fetch<{ userId: string; name: string; email: string; role: string }>(
-      `${config.public.usersApiUrl}/api/users/me`,
+      apiUrl(usersApiBase, '/api/users/me'),
       { headers }
     )
   }
@@ -90,18 +96,18 @@ export function useApi() {
   // ── Catalog API ────────────────────────────────────────
   async function getGames(page = 1, pageSize = 12) {
     return $fetch<PaginatedResult<GameDto>>(
-      `${config.public.catalogApiUrl}/api/games?page=${page}&pageSize=${pageSize}`
+      apiUrl(catalogApiBase, `/api/games?page=${page}&pageSize=${pageSize}`)
     )
   }
 
   async function searchGames(q: string, page = 1, pageSize = 12) {
     return $fetch<PaginatedResult<GameDto>>(
-      `${config.public.catalogApiUrl}/api/games/search?q=${encodeURIComponent(q)}&page=${page}&pageSize=${pageSize}`
+      apiUrl(catalogApiBase, `/api/games/search?q=${encodeURIComponent(q)}&page=${page}&pageSize=${pageSize}`)
     )
   }
 
   async function createGame(body: CreateGameDto) {
-    return $fetch(`${config.public.catalogApiUrl}/api/games`, {
+    return $fetch(apiUrl(catalogApiBase, '/api/games'), {
       method: 'POST',
       body,
       headers: authHeaders()
@@ -109,7 +115,7 @@ export function useApi() {
   }
 
   async function updateGame(gameId: string, body: Partial<CreateGameDto>) {
-    return $fetch(`${config.public.catalogApiUrl}/api/games/${gameId}`, {
+    return $fetch(apiUrl(catalogApiBase, `/api/games/${gameId}`), {
       method: 'PUT',
       body,
       headers: authHeaders()
@@ -117,14 +123,14 @@ export function useApi() {
   }
 
   async function deleteGame(gameId: string) {
-    return $fetch(`${config.public.catalogApiUrl}/api/games/${gameId}`, {
+    return $fetch(apiUrl(catalogApiBase, `/api/games/${gameId}`), {
       method: 'DELETE',
       headers: authHeaders()
     })
   }
 
   async function buyGame(gameId: string) {
-    return $fetch(`${config.public.catalogApiUrl}/api/v1/orders`, {
+    return $fetch(apiUrl(catalogApiBase, '/api/v1/orders'), {
       method: 'POST',
       body: { gameId },
       headers: authHeaders()
@@ -133,7 +139,7 @@ export function useApi() {
 
   async function getUserGames() {
     return $fetch<PaginatedResult<UserGameDto>>(
-      `${config.public.catalogApiUrl}/api/user-games`,
+      apiUrl(catalogApiBase, '/api/user-games'),
       { headers: authHeaders() }
     )
   }
