@@ -21,6 +21,8 @@ export interface PaginatedResult<T> {
   totalPages: number
   hasPreviousPage: boolean
   hasNextPage: boolean
+  searchProvider?: string
+  searchFallbackReason?: string
 }
 
 export interface UserGameDto {
@@ -40,6 +42,39 @@ export interface CreateGameDto {
   releaseDate: string
   tags?: string[]
   metadata?: Record<string, string>
+}
+
+export interface GameSearchStatusDto {
+  enabled: boolean
+  available: boolean
+  provider: string
+  indexName: string
+  databaseCount: number
+  indexedCount?: number
+  missingCount?: number
+  error?: string
+}
+
+export interface GameReindexResultDto {
+  databaseCount: number
+  indexedCount: number
+  failedCount: number
+  startedAt: string
+  finishedAt: string
+  errors: string[]
+}
+
+export interface GenreSummaryDto {
+  genre: string
+  count: number
+}
+
+export interface GameCatalogSummaryDto {
+  totalGames: number
+  totalGenres: number
+  averagePrice: number
+  genres: GenreSummaryDto[]
+  searchStatus: GameSearchStatusDto
 }
 
 export interface LoginRequest {
@@ -129,6 +164,27 @@ export function useApi() {
     })
   }
 
+  async function getAdminSummary() {
+    return $fetch<GameCatalogSummaryDto>(
+      apiUrl(catalogApiBase, '/api/games/admin/summary'),
+      { headers: authHeaders() }
+    )
+  }
+
+  async function getSearchStatus() {
+    return $fetch<GameSearchStatusDto>(
+      apiUrl(catalogApiBase, '/api/games/search/status'),
+      { headers: authHeaders() }
+    )
+  }
+
+  async function reindexSearch() {
+    return $fetch<GameReindexResultDto>(apiUrl(catalogApiBase, '/api/games/search/reindex'), {
+      method: 'POST',
+      headers: authHeaders()
+    })
+  }
+
   async function buyGame(gameId: string) {
     return $fetch(apiUrl(catalogApiBase, '/api/v1/orders'), {
       method: 'POST',
@@ -153,6 +209,9 @@ export function useApi() {
     createGame,
     updateGame,
     deleteGame,
+    getAdminSummary,
+    getSearchStatus,
+    reindexSearch,
     buyGame,
     getUserGames
   }
